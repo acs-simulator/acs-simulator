@@ -782,6 +782,12 @@ export class LabelPanel {
       applied = ac.setSpeed(value);
       ac.lastInstruction = `Velocità ${applied} nodi`;
       field = 'speed';
+    } else if (kind === 'free') {
+      // free speed: il pilota torna al suo programma di velocità
+      if (ac.speedMode === 'own') return null;
+      ac.resumeOwnSpeed();
+      ac.lastInstruction = 'Riprendi velocità propria';
+      field = 'speed';
     } else if (kind === 'mach') {
       // value: Mach per cento (78 = Mach .78)
       const mach = ac.setMach(value / 100);

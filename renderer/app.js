@@ -1304,7 +1304,21 @@ function openTagMenu(field, x, y) {
     el.classList.add('plain');
     el.append(list);
   } else {
-    el.append(head, title, now, list);
+    el.append(head, title, now);
+    // velocità: FREE SPEED fisso sopra l'elenco, toglie la velocità assegnata e il pilota torna alla sua
+    if (kind === 'speed' || kind === 'mach') {
+      const free = document.createElement('button');
+      free.className = 'tag-menu-free';
+      free.textContent = 'FREE SPEED';
+      free.disabled = ac.speedMode !== 'assigned';
+      free.title = free.disabled ? 'Il pilota sceglie già la velocità' : 'Riprendi velocità propria';
+      free.addEventListener('click', () => {
+        labelPanel.commandFromTag(ac, 'free');
+        closeTagMenu();
+      });
+      el.append(free);
+    }
+    el.append(list);
   }
   pane.appendChild(el);
 

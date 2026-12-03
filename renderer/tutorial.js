@@ -385,7 +385,7 @@ export const LESSONS = [
         hint: 'SPD è sulla terza riga della label, a sinistra.',
         focus: (c) => (alive(c.sim, c.mem.ac) ? { tag: c.mem.ac } : null),
         done: (c) => c.mem.ac?.speedMode === 'assigned',
-        success: 'Velocità assegnata.',
+        success: 'Velocità assegnata. Quando non serve più, FREE SPEED, in cima alla stessa tendina, la toglie e il pilota torna alla sua.',
       },
     ],
   },

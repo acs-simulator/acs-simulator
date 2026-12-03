@@ -1275,6 +1275,29 @@ button:hover:not(:disabled) { filter: brightness(1.25); }
   background: #4b545e;
 }
 
+.tag-menu-free {
+  display: block;
+  width: 100%;
+  padding: 4px 2px;
+  background: #3f4852;
+  border: none;
+  border-bottom: 1px solid #47505a;
+  color: #f2f5f7;
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+
+.tag-menu-free:hover:not(:disabled) {
+  background: #2f6fe0;
+}
+
+.tag-menu-free:disabled {
+  color: #9aa4ad;
+  cursor: default;
+}
+
 .tag-menu-list {
   max-height: 200px;
   overflow-y: auto;
