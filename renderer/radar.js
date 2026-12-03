@@ -31,7 +31,8 @@ export const COLORS = {
   conflict: '#ff4d4d',
   warning: '#ffb84d',
   selected: '#ffffff',
-  route: 'rgba(110, 200, 255, 0.9)',
+  route: 'rgba(46, 255, 85, 0.9)',     // traiettoria fino a destinazione: verde
+  vector: 'rgb(110, 200, 255)',          // vettore velocità (spadino): celeste, per tutti i voli
 };
 // sfondo del radar e alone scuro attorno ai testi
 export const MAP_BG = '#050b12';
@@ -863,7 +864,7 @@ function drawTrack(ctx, t, ac, color, dim) {
     const len = (g.gs / 60) * radarView.vectorMin * t.scale;
     const rad = (g.track * Math.PI) / 180;
     ctx.globalAlpha = dim * 0.9;
-    ctx.strokeStyle = color;
+    ctx.strokeStyle = COLORS.vector;
     ctx.lineWidth = 1.3;
     ctx.beginPath();
     ctx.moveTo(px, py);
