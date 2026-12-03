@@ -151,7 +151,9 @@ function pathOf(ctx, t, points, close) {
 
 let mapCache = { key: '', canvas: null };
 
-function drawStaticMap(ctx, t, cw, ch) {
+// hide: nomi dei punti (e aeroporti) che scrive già la traiettoria aperta, in verde: sulla mappa ne resta il
+// simbolo, così le due scritte non si sovrappongono.
+function drawStaticMap(ctx, t, cw, ch, hide = new Set()) {
   ctx.fillStyle = MAP_BG;
   ctx.fillRect(0, 0, cw, ch);
 
@@ -222,7 +224,7 @@ function drawStaticMap(ctx, t, cw, ch) {
     ctx.lineTo(px - size, py + size * 0.85);
     ctx.closePath();
     ctx.stroke();
-    if (radarView.mapPoints === 'symbols') continue;
+    if (radarView.mapPoints === 'symbols' || hide.has(wp.id)) continue;
     ctx.font = cop ? `bold 11px ${MONO}` : `10px ${MONO}`;
     ctx.fillStyle = cop ? 'rgba(120, 220, 235, 0.9)' : 'rgba(150, 190, 200, 0.36)';
     ctx.fillText(wp.id, px + size + 2, py - 4);
@@ -240,6 +242,7 @@ function drawStaticMap(ctx, t, cw, ch) {
     ctx.moveTo(px - 8, py);
     ctx.lineTo(px + 8, py);
     ctx.stroke();
+    if (hide.has(apt.icao)) continue;
     ctx.fillStyle = 'rgba(230, 230, 230, 0.75)';
     ctx.fillText(apt.icao, px + 9, py + 13);
   }
@@ -303,18 +306,18 @@ function drawProcedures(ctx, t, cw, ch) {
   ctx.restore();
 }
 
-function blitStaticMap(ctx, canvas, t) {
+function blitStaticMap(ctx, canvas, t, hide) {
   const dpr = window.devicePixelRatio || 1;
   const cw = canvas.clientWidth;
   const ch = canvas.clientHeight;
-  const key = `${airspace.sector.id}|${cw}|${ch}|${dpr}|${radarView.zoom}|${radarView.panX}|${radarView.panY}|${radarView.mapPoints}|${radarView.stars}|${radarView.sids}`;
+  const key = `${airspace.sector.id}|${cw}|${ch}|${dpr}|${radarView.zoom}|${radarView.panX}|${radarView.panY}|${radarView.mapPoints}|${radarView.stars}|${radarView.sids}|${[...hide].join(',')}`;
   if (mapCache.key !== key) {
     const off = document.createElement('canvas');
     off.width = Math.round(cw * dpr);
     off.height = Math.round(ch * dpr);
     const octx = off.getContext('2d');
     octx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawStaticMap(octx, t, cw, ch);
+    drawStaticMap(octx, t, cw, ch, hide);
     mapCache = { key, canvas: off };
   }
   ctx.drawImage(mapCache.canvas, 0, 0, cw, ch);
@@ -511,30 +514,43 @@ function drawClock(ctx, sim) {
   ctx.restore();
 }
 
-function drawRouteLine(ctx, t, ac) {
-  if (!ac.route || ac.route.length === 0) return;
-  // tutta la rotta che resta, fino alla destinazione, con linea continua anche oltre il confine del settore
-  const points = ac.route.map((id) => ({ id, wp: waypoint(id) })).filter((p) => p.wp);
-  let prev = t.toPx(ac.x, ac.y);
+function routeWaypoints(ac) {
+  return (ac.route ?? []).map((id) => ({ id, wp: waypoint(id) })).filter((p) => p.wp);
+}
+
+// Tutta la rotta che resta, fino alla destinazione, con linea continua anche oltre il confine del settore. Il
+// nome di ogni punto sta dove lo scrive la mappa (che per questi punti lo omette), con un alone scuro sotto
+// perché resti leggibile sopra le linee della mappa.
+function drawRouteLine(ctx, t, ac, points) {
+  if (!points.length) return;
+  ctx.save();
   ctx.setLineDash([]);
   ctx.lineWidth = 1.6;
-  ctx.font = `bold 11px ${MONO}`;
   ctx.strokeStyle = COLORS.route;
-  ctx.fillStyle = COLORS.route;
-  for (const { id, wp } of points) {
-    const p = t.toPx(wp.x, wp.y);
+  const px = points.map(({ wp }) => t.toPx(wp.x, wp.y));
+  ctx.beginPath();
+  const start = t.toPx(ac.x, ac.y);
+  ctx.moveTo(start.px, start.py);
+  for (const p of px) ctx.lineTo(p.px, p.py);
+  ctx.stroke();
+  const exit = points.findIndex(({ id }) => id === ac.exitFix);
+  if (exit >= 0) {
     ctx.beginPath();
-    ctx.moveTo(prev.px, prev.py);
-    ctx.lineTo(p.px, p.py);
+    ctx.arc(px[exit].px, px[exit].py, 9, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.fillText(id, p.px + 6, p.py - 5);
-    if (id === ac.exitFix) {
-      ctx.beginPath();
-      ctx.arc(p.px, p.py, 9, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    prev = p;
   }
+  // i nomi dopo le linee, perché nessun tratto passi sopra una scritta
+  ctx.font = `bold 11px ${MONO}`;
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+  ctx.fillStyle = COLORS.route;
+  points.forEach(({ id }, i) => {
+    const dx = airspace.copIds.has(id) ? 7 : 5.5;
+    ctx.strokeText(id, px[i].px + dx, px[i].py - 4);
+    ctx.fillText(id, px[i].px + dx, px[i].py - 4);
+  });
+  ctx.restore();
 }
 
 function drawFutureConflict(ctx, t, conflict) {
@@ -1456,15 +1472,17 @@ export function render(ctx, canvas, sim, {
   futureConflicts = [], stca = [], preview = null, now = 0, measures = [], measuring = null, cpas = [], cpaPick = null,
 } = {}) {
   const t = makeTransform(canvas);
-  blitStaticMap(ctx, canvas, t);
+  // traiettoria: quella aperta con il clic destro sulla velocità (una alla volta); i suoi punti hanno il nome
+  // in verde al posto di quello della mappa
+  const routed = sim.aircraft.find((ac) => ac.showRoute);
+  const routePoints = routed ? routeWaypoints(routed) : [];
+  blitStaticMap(ctx, canvas, t, new Set(routePoints.map((p) => p.id)));
 
   const selected = sim.aircraft.find((ac) => ac.selected);
   drawWeather(ctx, t, sim);
   drawAreas(ctx, t, sim, selected, canvas.clientWidth, canvas.clientHeight);
   drawClock(ctx, sim);
-  // traiettoria: quella aperta con il clic destro sulla velocità (una alla volta)
-  const routed = sim.aircraft.find((ac) => ac.showRoute);
-  if (routed) drawRouteLine(ctx, t, routed);
+  if (routed) drawRouteLine(ctx, t, routed, routePoints);
   drawPreview(ctx, t, sim, preview);
 
   // prima il traffico non in contatto, sopra quello di nostra competenza
