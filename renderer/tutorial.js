@@ -235,7 +235,7 @@ export const LESSONS = [
       {
         title: 'Guarda la rotta',
         text: `Un <b>clic destro sulla velocità</b> scritta nella label (su Mac clic con due dita) apre la
-          <b>traiettoria</b> in celeste fino alla destinazione: serve per capire <b>dove andrà</b>, cioè se ti
+          <b>traiettoria</b> in verde fino alla destinazione: serve per capire <b>dove andrà</b>, cioè se ti
           crea problemi con qualcun altro. Un altro clic destro sulla velocità la chiude.`,
         goal: 'Clic destro sulla velocità del volo per aprirne la traiettoria',
         hint: 'Passa il mouse sulla label verde e fai clic destro sulla velocità (terza riga, a sinistra): il punto d\'uscita è quello cerchiato sul confine.',
@@ -293,7 +293,7 @@ export const LESSONS = [
       },
       {
         title: 'Il vettore velocità',
-        text: `Un <b>clic destro sul livello</b> attuale nella label (su Mac clic con due dita) accende lo "spadino": la linea che mostra dove sarà il volo
+        text: `Un <b>clic destro sul livello</b> attuale nella label (su Mac clic con due dita) accende lo "spadino": la linea celeste che mostra dove sarà il volo
           fra i minuti scelti con il cursore <b>Vettore</b> in basso. È il modo più rapido per vedere se due
           traiettorie si incrociano.`,
         goal: 'Clic destro sul livello per accendere il vettore',
