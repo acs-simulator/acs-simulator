@@ -1,5 +1,5 @@
 import { airspace, waypoint, inView, insideLateral, isFraPoint } from './airspace.js';
-import { predictConflicts, SEP_HORIZONTAL_NM, SEP_VERTICAL_FT, STCA_S } from './sim.js';
+import { predictConflicts, SEP_HORIZONTAL_NM, SEP_VERTICAL_FT, STCA_S, verticalGapFt } from './sim.js';
 import { isSemicircularLevel, isSouthbound } from './sectors.js';
 import { angleDiff, bearing, distance, normalizeDeg } from './geo.js';
 import { casEnvelope } from './performance.js';
@@ -341,13 +341,18 @@ export class LabelPanel {
 
   _refreshLevel(ac) {
     const el = this.el;
-    const diff = ac.assignedAltitude - ac.altitude;
+    // per un volo non nostro il livello a cui lo ha autorizzato l'ente che lo ha, non la quota istantanea del profilo
+    const target = ac.control === 'assumed' ? ac.assignedAltitude : (ac.displayFL ?? ac.clearedFL) * 100;
+    const diff = target - ac.altitude;
     el.flCurrent.textContent = fmtFl(ac.flightLevel);
-    el.flTarget.textContent = fmtFl(ac.assignedAltitude / 100);
+    el.flTarget.textContent = fmtFl(target / 100);
 
     if (Math.abs(diff) >= 100) {
       // rateo alla quota attuale: in salita diminuisce salendo
-      const fpm = Math.round(((diff > 0 ? ac.climbFtS : ac.descentFtS) * 60) / 50) * 50;
+      // (un volo non nostro sale o scende al rateo che gli dà il suo ente: quello letto da bordo)
+      const own = Math.abs(ac.verticalFpm ?? 0) >= 100 && ac.control !== 'assumed' ? Math.abs(ac.verticalFpm) / 60
+        : diff > 0 ? ac.climbFtS : ac.descentFtS;
+      const fpm = Math.max(50, Math.round((own * 60) / 50) * 50);
       el.flVertical.textContent =
         `${diff > 0 ? '↑ In salita' : '↓ In discesa'} ${fpm} ft/min · livella tra ${fmtDuration(Math.abs(diff) / (fpm / 60))}`;
     } else {
@@ -515,7 +520,7 @@ export class LabelPanel {
     const items = [];
     for (const other of this.sim.aircraft) {
       if (other === ac) continue;
-      if (distance(ac, other) < SEP_HORIZONTAL_NM && Math.abs(ac.altitude - other.altitude) < SEP_VERTICAL_FT) {
+      if (distance(ac, other) < SEP_HORIZONTAL_NM && verticalGapFt(ac.altitude, other.altitude) < SEP_VERTICAL_FT) {
         items.push({ other, t: 0, now: true });
       }
     }

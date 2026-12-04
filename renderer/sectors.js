@@ -2,15 +2,15 @@
 // I dati di ogni ACC stanno nel proprio file; le parti comuni (difficoltà, costruzione dei settori,
 // regola semicircolare) in sector-model.js.
 import {
-  DIFFICULTY, DIFFICULTY_ORDER, sectorDemand, isSouthbound, isSemicircularLevel, levelsForTrack, topTransferFL,
-  bottomTransferFL,
+  DIFFICULTY, DIFFICULTY_ORDER, sectorDemand, sectorReaction, isSouthbound, isSemicircularLevel, levelsForTrack,
+  topTransferFL, bottomTransferFL,
 } from './sector-model.js';
 import { CENTRE as ROMA } from './sectors-roma.js';
 import { CENTRE as MILANO } from './sectors-milano.js';
 
 export {
-  DIFFICULTY, DIFFICULTY_ORDER, sectorDemand, isSouthbound, isSemicircularLevel, levelsForTrack, topTransferFL,
-  bottomTransferFL,
+  DIFFICULTY, DIFFICULTY_ORDER, sectorDemand, sectorReaction, isSouthbound, isSemicircularLevel, levelsForTrack,
+  topTransferFL, bottomTransferFL,
 };
 
 export const CENTRES = [ROMA, MILANO];

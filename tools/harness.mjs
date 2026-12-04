@@ -33,6 +33,8 @@ const realNow = performance.now.bind(performance);
 const CLOCK_STEP_MS = 1 / 20;
 
 function nearExit(ac) {
+  // STAR con una virata stretta al punto iniziale: il volo lo sequenza con l'anticipo della virata (fino a 12 NM)
+  if (ac.exitKind === 'star' && ac.mode === 'route' && !ac.route.includes(ac.exitFix)) return true;
   const fix = ac.exitFix ? waypoint(ac.exitFix) : null;
   return fix ? distance(ac, fix) < 6 : false;
 }

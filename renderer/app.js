@@ -11,7 +11,7 @@ import { emergencyCall } from './emergency.js';
 import { REQUEST_TAG } from './requests.js';
 import { airspace, loadSector, sectorSummary, isFraPoint } from './airspace.js';
 import {
-  SECTORS, DIFFICULTY, DIFFICULTY_ORDER, sectorDemand, LAYERS, LAYER_ORDER, ACC_BOUNDARY, CENTRES, CENTRE, setCentre,
+  SECTORS, DIFFICULTY, DIFFICULTY_ORDER, sectorDemand, sectorReaction, LAYERS, LAYER_ORDER, ACC_BOUNDARY, CENTRES, CENTRE, setCentre,
 } from './sectors.js';
 import { EMERGENCY_PCT_DEFAULT } from './emergency.js';
 import { WEATHER_DEFAULT } from './weather.js';
@@ -372,11 +372,12 @@ function renderSetup() {
   }
   const d = DIFFICULTY[chosen];
   const demand = sectorDemand(setupSector, chosen);
+  const reaction = sectorReaction(setupSector, chosen);   // adattato ai settori attraversati in pochi minuti
   const fmtMin = (sec) => String(Math.round(sec / 30) / 2).replace('.', ',');
   $('setup-traffic-note').textContent = `Circa ${String(d.load).replace('.', ',')} voli in contatto insieme, `
     + `${demand} all'ora. I primi ${Math.max(2, Math.round(d.load))} sono già in avvicinamento appena fuori dal settore `
     + `e ti vengono offerti nei primi ${Math.round(d.fillS / 60)} minuti: dopo 5 minuti il settore è a regime; `
-    + `${d.conflictsPerHour} conflitti all'ora con ${fmtMin(d.reactionS[0])}-${fmtMin(d.reactionS[1])} minuti per reagire.`;
+    + `${d.conflictsPerHour} conflitti all'ora con ${fmtMin(reaction[0])}-${fmtMin(reaction[1])} minuti per reagire.`;
 
   const wx = setup.weather;
   document.querySelectorAll('#setup-wx-type button').forEach((b) => {

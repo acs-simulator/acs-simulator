@@ -1,9 +1,9 @@
 import { waypoint, insideVolume, insideLateral, inView, airspace, distanceFromSector, unitAt } from './airspace.js';
 import { generateCallsign } from './callsigns.js';
 import { VfrTraffic } from './vfr.js';
-import { DIFFICULTY, sectorDemand } from './sectors.js';
+import { DIFFICULTY, sectorDemand, sectorReaction } from './sectors.js';
 import { normalizeDeg, angleDiff, bearing, distance, distanceToSegment } from './geo.js';
-import { profileAltitude, profilePhase, profileTime } from './flows.js';
+import { profileAltitude, profilePhase, profileTime, approachAltitude } from './flows.js';
 import {
   makeOursPlan, makeOtherPlan, advancePlan, conflictCandidates, shuffle, routeLengthNm, coordinatedAltitude,
   OFFER_LEAD_S,
@@ -45,9 +45,15 @@ export const CONFLICT_LOOKAHEAD_S = 300; // 5 minuti
 export const MAX_STRIKES = 3;
 export const STCA_S = 60;          // allarme automatico: perdita di separazione prevista entro 1 minuto
 
+const APP_STEEP_EXIT = 0.85;   // la discesa ripida finisce quando basta l'85% della pendenza normale
 const APP_VECTOR_NM = 40;          // vicino alla destinazione l'avvicinamento allunga la strada a chi è ancora alto
 const APP_GATE_FT = 3000;          // ...facendolo scendere fino a qui prima di rimandarlo sul punto di finale
 const APP_DESCENT_SHARE = 0.8;     // ...con questa parte della pendenza di discesa possibile al tipo
+const SHOWN_LEVEL_EVERY_S = 10;     // livello autorizzato mostrato per i voli non in contatto: ogni quanto si rivede
+const SHOWN_LEVEL_STEP_S = 20;      // ...passo e orizzonte della previsione con cui lo si sceglie
+const SHOWN_LEVEL_HORIZON_S = 360;
+const APP_SLOW_NM = 40;            // un arrivo a meno di così dall'aeroporto e sotto APP_SLOW_FT rallenta a 250 kt
+const APP_SLOW_FT = 13000;
 const LANDING_RADIUS_NM = 8;       // un volo in atterraggio sparisce dal radar entro questa distanza dall'aeroporto,
 const LANDING_FT = 4000;           // se è già sotto questa quota o sull'ultimo tratto della rotta
 const LANDING_FINAL_FT = 6000;     // ...sotto questa
@@ -248,8 +254,24 @@ function velocityVector(ac) {
   return { x, y };
 }
 
-// Quota prevista fra t secondi verso la quota assegnata (poi livellato).
+// Separazione verticale con la tolleranza del Mode C (che riporta la quota al centinaio di piedi): due voli che
+// salgono o scendono insieme a 1000 ft l'uno dall'altro restano separati anche se per un attimo le quote esatte
+// distano 990 ft. I livelli assegnabili sono multipli di 1000 ft: due voli livellati non stanno mai più vicini.
+const MODE_C_TOLERANCE_FT = 100;
+export function verticalGapFt(altA, altB) {
+  return Math.abs(altA - altB) + MODE_C_TOLERANCE_FT;
+}
+
+// Quota prevista fra t secondi verso la quota assegnata (poi livellato). Per un volo non nostro che sale o scende
+// lungo il suo profilo la quota assegnata segue il volo passo passo: si usa il livello autorizzato dal suo ente
+// (displayFL) e il rateo letto da bordo, come fa l'STCA vero con il livello selezionato e il Mode C.
 export function predictAltitude(ac, t) {
+  const evolvingOther = ac.control !== 'assumed' && ac.control !== 'offered' && ac.shownFL != null
+    && Math.abs(ac.verticalFpm ?? 0) > 300 && Math.sign(ac.shownFL * 100 - ac.altitude) === Math.sign(ac.verticalFpm);
+  if (evolvingOther) {
+    const d = ac.shownFL * 100 - ac.altitude;
+    return ac.altitude + Math.sign(d) * Math.min(Math.abs(d), (Math.abs(ac.verticalFpm) / 60) * Math.max(t, 0));
+  }
   const diff = ac.assignedAltitude - ac.altitude;
   if (Math.abs(diff) < 1) return ac.altitude;
   const rate = ac.effectiveRateFtS ? ac.effectiveRateFtS(diff > 0) : diff > 0 ? ac.climbFtS : ac.descentFtS;
@@ -295,7 +317,7 @@ function pairConflictTime(a, b, horizon) {
   const [start, end] = window;
   for (let s = 0; s <= 5; s++) {
     const t = start + ((end - start) * s) / 5;
-    if (Math.abs(predictAltitude(a, t) - predictAltitude(b, t)) < SEP_VERTICAL_FT) return t;
+    if (verticalGapFt(predictAltitude(a, t), predictAltitude(b, t)) < SEP_VERTICAL_FT) return t;
   }
   return null;
 }
@@ -448,6 +470,15 @@ export class Aircraft {
 
   get clearedFL() {
     return Math.round(this.assignedAltitude / 100);
+  }
+
+  // Livello autorizzato come lo vede il controllore. Nostro: quello che gli abbiamo dato; offerto: quello coordinato
+  // dall'ente precedente; degli altri: quello a cui lo ha autorizzato l'ente che lo ha (Simulation._updateShownLevel),
+  // non la quota che il profilo raggiunge istante per istante.
+  get displayFL() {
+    if (this.control === 'assumed') return this.clearedFL;
+    if (this.control === 'offered' && this.entryFt) return Math.round(this.entryFt / 1000) * 10;
+    return this.shownFL ?? Math.round(this.assignedAltitude / 1000) * 10;
   }
 
   // ratei verticali (ft/s) alla quota attuale; in emergenza cambiano (discesa rapida, salita impossibile)
@@ -718,8 +749,15 @@ export class Aircraft {
     this.heading = normalizeDeg(this.heading + Math.max(-maxTurn, Math.min(maxTurn, diff)));
 
     if (this.speedMode === 'own') {
-      // in discesa anche quando segue il profilo passo passo (livello autorizzato appena sotto la quota attuale)
-      const phase = this.verticalPhase === 'cruise' && this.verticalFpm < -300 ? 'descent' : this.verticalPhase;
+      // in discesa anche quando segue il profilo passo passo (livello autorizzato appena sotto la quota attuale);
+      // un arrivo ormai vicino all'aeroporto vola alla velocità di discesa (250 kt) anche se è livellato a FL100-FL120
+      let phase = this.verticalPhase;
+      if (phase === 'cruise' && this.verticalFpm < -300) phase = 'descent';
+      else if (phase === 'cruise' && this.verticalFpm > 300) phase = 'climb';
+      if (phase === 'cruise' && this.altitude < APP_SLOW_FT) {
+        const dest = waypoint(this.destination);
+        if (dest && distance(this, dest) < APP_SLOW_NM) phase = 'descent';
+      }
       this.assignedSpeed = scheduleSpeed(this.type, this.altitude, phase)
         * this.perf.speed * (this.emergency?.perf.speed ?? 1);
     } else if (this.assignedMach) {
@@ -771,7 +809,7 @@ function ghostExcursion(g) {
 // Livello a cui l'ente precedente tiene il volo finché non ce lo passa (profilo fermato al livello coordinato).
 function inboundAltitude(ac) {
   const s = ac._along ?? ac.alongTrackNm();
-  const profileFt = Math.round(profileAltitude(ac.profile, s) / 100) * 100;
+  const profileFt = profileAltitude(ac.profile, s);
   const climbing = ac.clamp === 'descend' && profilePhase(ac.profile, s) === 'climb';
   return coordinatedAltitude(profileFt, ac.clamp, ac.entryFt, ac.capFt, climbing);
 }
@@ -793,12 +831,13 @@ function transferredAltitude(ac, profileFt, phase) {
   }
   // al livello intero almeno TRANSFER_BELOW_FT sotto il nostro limite: con limiti come FL305 o FL195 la sola
   // differenza darebbe FL285 o FL175, livelli che non esistono
-  if (ac.exitKind === 'bottom') {
-    const below = Math.floor((airspace.floorFt - TRANSFER_BELOW_FT) / 1000) * 1000;
-    return Math.min(ac.assignedAltitude, profileFt, below);
-  }
-  // passato all'avvicinamento sul punto iniziale della STAR: scende lungo la STAR secondo il profilo
-  if (ac.exitKind === 'star') return Math.min(ac.assignedAltitude, profileFt);
+  const below = Math.floor((airspace.floorFt - TRANSFER_BELOW_FT) / 1000) * 1000;
+  // l'avvicinamento non tiene il volo al livello pubblicato della STAR (FL150-FL250 su molte STAR, più alto del
+  // livello a cui gliel'abbiamo passato): lo fa scendere sotto il nostro limite e poi in discesa continua
+  // verso la pista, invece di lasciarlo livellato per dieci minuti al livello di trasferimento
+  const toApp = ac.exitKind === 'star' || (ac.exitKind === 'bottom' && ac.nextUnitCode === 'APP');
+  const target = toApp ? approachAltitude(ac.profile, ac._along ?? ac.profileS ?? ac.alongTrackNm()) : profileFt;
+  if (ac.exitKind === 'bottom' || ac.exitKind === 'star') return Math.min(ac.assignedAltitude, target, below);
   if (insideLateral(ac)) return ac.assignedAltitude;
   if (phase === 'climb') return Math.max(ac.assignedAltitude, profileFt);
   if (phase === 'descent') return Math.min(ac.assignedAltitude, profileFt);
@@ -825,12 +864,25 @@ function radioFailureStep(ac, holdLeftS, profileFt, phase) {
   ac.assignedAltitude = phase === 'descent' ? Math.min(ac.assignedAltitude, rflFt, profileFt) : rflFt;
 }
 
+// Quanto della strada percorsa conta come avanzamento lungo il piano (per il profilo verticale). In rotta tutta;
+// su una prua (deviazione per un temporale, vettori) solo la parte verso il prossimo punto della rotta o verso la
+// destinazione (quella maggiore: dopo il punto lasciato alle spalle conta la destinazione): un volo che devia di
+// lato non si avvicina alla destinazione e non deve cominciare a scendere come se lo facesse.
+function alongShare(ac) {
+  if (ac.mode !== 'heading') return 1;
+  const share = (p) => (p ? Math.cos((angleDiff(bearing(ac, p), ac.heading) * Math.PI) / 180) : 0);
+  const wp = ac.route.length ? waypoint(ac.route[0]) : null;
+  const dest = waypoint(ac.destination);
+  if (!wp && !dest) return 1;
+  return Math.max(0, share(wp), share(dest));
+}
+
 // Avanzamento di una copia per le previsioni: gli enti non di competenza seguono il profilo pianificato,
 // quello precedente trattiene il volo al livello coordinato, i voli in contatto mantengono l'autorizzazione.
 export function stepGhost(g, dt) {
   // distanza lungo il piano aggiornata in modo incrementale (più rapido che ricalcolarla dalla rotta)
   g._along = g._along === undefined ? Math.max(g.profileS ?? 0, g.alongTrackNm())
-    : g._along + (g.appVectors ? 0 : ((g.gsKt ?? g.speed) * dt) / 3600);
+    : g._along + (g.appVectors ? 0 : ((g.gsKt ?? g.speed) * alongShare(g) * dt) / 3600);
   const nearBand = g.altitude >= airspace.floorFt - 3000 && g.altitude < airspace.ceilingFt + 3000;
   // uscita dall'alto o dal basso: il controllore passa il volo all'ente successivo quando arriva all'XFL
   // (keepUntilHandoff: previsione delle zone, il volo resta nostro finché non lo si passa davvero)
@@ -862,10 +914,10 @@ export function stepGhost(g, dt) {
   } else if (g.control === 'inbound' || g.control === 'offered') {
     g.assignedAltitude = inboundAltitude(g);
   } else if (g.control === 'other') {
-    const ft = Math.round(profileAltitude(g.profile, g._along) / 100) * 100;
+    const ft = profileAltitude(g.profile, g._along);
     g.assignedAltitude = g.capFt == null ? ft : Math.min(ft, g.capFt);
   } else if (g.control === 'transferred' && (g.mode === 'route' || g.appVectors)) {
-    const profileFt = Math.round(profileAltitude(g.profile, g._along) / 100) * 100;
+    const profileFt = profileAltitude(g.profile, g._along);
     g.assignedAltitude = transferredAltitude(g, profileFt, profilePhase(g.profile, g._along));
   }
   applyResolution(g);
@@ -886,6 +938,7 @@ function approachVectors(ac, traffic = null) {
   if (d > APP_VECTOR_NM) {
     ac.appVectors = false;
     ac.appMinFt = null;
+    ac.appSteep = false;
     return;
   }
   // pendenza che il volo riesce a tenere (piedi per miglio), con un margine; ripida: con gli aerofreni
@@ -920,12 +973,20 @@ function approachVectors(ac, traffic = null) {
       ac.assignedHeading = normalizeDeg(toDest + side * 90);
       ac.turnDirection = null;
       steep();
-    } else if (excess > ftPerNm * remaining) {
+    } else if (excess > ftPerNm * remaining * (ac.appSteep ? APP_STEEP_EXIT : 1)) {
+      // con un margine per uscirne: al limite il volo alternava a ogni passo aerofreni e profilo
+      ac.appSteep = true;
       steep();
+    } else {
+      ac.appSteep = false;
     }
   }
   if (!ac.resolution) {
-    ac.appMinFt = Math.min(ac.appMinFt ?? Infinity, Math.max(ac.altitude, ac.assignedAltitude));
+    // mai risalire: dopo la discesa ripida il profilo può stare sopra il volo, che allora livella finché il
+    // profilo non lo raggiunge (prima risaliva di 100 ft e il rateo cambiava segno). Solo chi sta già salendo
+    // (voli brevi con l'aeroporto d'arrivo vicino) prosegue fino al livello assegnato.
+    const climbing = ac.verticalFpm > 100;
+    ac.appMinFt = Math.min(ac.appMinFt ?? Infinity, Math.max(ac.altitude, climbing || ac.appMinFt == null ? ac.assignedAltitude : ac.altitude));
     ac.assignedAltitude = Math.min(ac.assignedAltitude, ac.appMinFt);
   }
   // le istruzioni di separazione degli altri enti (limiti di livello) restano valide anche durante i vettori
@@ -1099,7 +1160,9 @@ export class Simulation {
     this.aircraft = [];
     this.simTime = 0;
     this.sector = airspace.sector;
-    this.difficulty = DIFFICULTY[key];
+    // tempo per reagire ai conflitti adattato al settore (sectorReaction): nei settori attraversati in pochi minuti
+    // quello della difficoltà non ci starebbe
+    this.difficulty = { ...DIFFICULTY[key], reactionS: sectorReaction(airspace.sector, key) };
     this.demand = sectorDemand(airspace.sector, key);   // offerte orarie di nostra competenza, a regime
     this.maxOther = Math.min(24, Math.round(8 + this.demand * 0.22)); // traffico dei settori attorno al nostro
     // onde di traffico: la domanda oscilla lentamente fra fasi di picco e fasi più calme
@@ -1484,11 +1547,15 @@ export class Simulation {
               spawnAt,
               offerAt: spawnAt + plan.entryInS - OFFER_LEAD_S,
             };
+            // un volo che alla comparsa verrebbe scartato per una zona attiva non è un conflitto: si cerca subito
+            // un altro candidato (prima molti conflitti dei settori con zone si perdevano così)
+            const areaOk = () => this._areaAllowed(new Aircraft(pending.plan), pending.plan, true, option.delayS);
             // preferiti i conflitti con il tempo di reazione della difficoltà e del tipo voluto
             if (option.reaction > reactionS[1]) {
-              if (conflictMix[option.kind] > 0) lateFallback ??= pending;
-            } else if (option.kind === wanted) return pending;
-            else if (conflictMix[option.kind] > 0) fallback ??= pending;
+              if (conflictMix[option.kind] > 0 && !lateFallback && areaOk()) lateFallback = pending;
+            } else if (option.kind === wanted) {
+              if (areaOk()) return pending;
+            } else if (conflictMix[option.kind] > 0 && !fallback && areaOk()) fallback = pending;
           }
         }
       }
@@ -2495,6 +2562,8 @@ export class Simulation {
   // Volo in arrivo (o già offerto) che ha passato il punto d'ingresso pianificato senza entrare e che, per come
   // vola adesso, non entrerà nel settore: ha deviato per un temporale o ha tagliato l'angolo del confine.
   _passageLost(ac, s) {
+    // un volo che devia per un temporale tornerà sulla rotta: l'ente precedente non lo ritira finché non ci rientra
+    if (ac.mode === 'heading') return false;
     if (ac.entryS === null || Math.max(s, ac.profileS ?? s) < ac.entryS + WITHDRAW_PAST_NM || ac.wasLateral) return false;
     if (this.simTime < (ac._withdrawCheckAt ?? 0)) return false;
     ac._withdrawCheckAt = this.simTime + WITHDRAW_CHECK_S;
@@ -2543,9 +2612,11 @@ export class Simulation {
     // rotta: dopo una deviazione il volo rientra in rotta più indietro di quanto ha volato, e con la sola posizione
     // il profilo restava fermo per minuti (volo livellato a FL251 a metà salita); fermo invece durante i vettori
     // dell'avvicinamento, che allungano la strada apposta
-    else if (!ac.appVectors) ac.profileS += ((ac.gsKt ?? ac.speed) * dtc) / 3600;
+    else if (!ac.appVectors) ac.profileS += ((ac.gsKt ?? ac.speed) * alongShare(ac) * dtc) / 3600;
     ac.profileS = Math.max(ac.profileS, s);
-    const profileFt = Math.round(profileAltitude(ac.profile, ac.profileS) / 100) * 100;
+    // quota esatta del profilo, non arrotondata ai 100 ft: arrotondata, il volo saliva e scendeva a gradini e il
+    // rateo verticale (con la freccia nella label) compariva e spariva di continuo
+    const profileFt = profileAltitude(ac.profile, ac.profileS);
     const phase = profilePhase(ac.profile, ac.profileS);
 
     if (ac.control === 'other') {
@@ -2652,6 +2723,42 @@ export class Simulation {
     }
     ac.assignedAltitude = coordinatedAltitude(ac.assignedAltitude, ac.clamp, ac.entryFt, ac.capFt, false);
     return true;
+  }
+
+  // Livello autorizzato mostrato per un volo non in contatto (displayFL). Il controllore che lo ha lo autorizza a un
+  // livello e il pilota lo seleziona a bordo: si prevede dove il volo si livellerà nei prossimi minuti (fine della
+  // salita, livello coordinato, limite di un altro ente) e quel livello resta finché il volo non ci arriva; un volo
+  // in salita o discesa continua per più tempo riceve così autorizzazioni successive, come davvero.
+  _updateShownLevel(ac) {
+    if (ac.control === 'assumed' || ac.control === 'offered' || !ac.profile) {
+      ac.shownFL = null;
+      return;
+    }
+    if (this.simTime < (ac._shownAt ?? 0)) return;
+    ac._shownAt = this.simTime + SHOWN_LEVEL_EVERY_S;
+    const dir = ac.verticalFpm > 300 ? 1 : ac.verticalFpm < -300 ? -1 : 0;
+    if (!dir) {
+      if (Math.abs(ac.assignedAltitude - ac.altitude) < 100) ac.shownFL = Math.round(ac.altitude / 1000) * 10;
+      return;
+    }
+    // quello mostrato è ancora davanti, nel verso in cui il volo si muove: resta
+    if (ac.shownFL != null && (dir > 0 ? ac.shownFL * 100 > ac.altitude + 200 : ac.shownFL * 100 < ac.altitude - 200)) return;
+    const g = ac.ghost();
+    let prev = g.altitude;
+    let level = null;
+    for (let t = SHOWN_LEVEL_STEP_S; t <= SHOWN_LEVEL_HORIZON_S; t += SHOWN_LEVEL_STEP_S) {
+      stepGhost(g, SHOWN_LEVEL_STEP_S);
+      if (Math.abs(g.altitude - prev) < 40 || Math.sign(g.altitude - prev) !== dir) {
+        level = prev;
+        break;
+      }
+      prev = g.altitude;
+    }
+    level ??= prev;
+    const fl = dir > 0 ? Math.ceil((level - 50) / 1000) * 10 : Math.floor((level + 50) / 1000) * 10;
+    // sempre almeno il primo livello intero davanti
+    ac.shownFL = dir > 0 ? Math.max(fl, Math.ceil((ac.altitude + 100) / 1000) * 10)
+      : Math.max(0, Math.min(fl, Math.floor((ac.altitude - 100) / 1000) * 10));
   }
 
   // Short Term Conflict Alert: coppie con almeno un volo di nostra competenza che, proseguendo
@@ -2908,6 +3015,16 @@ export class Simulation {
     return -1;
   }
 
+  // Campioni della traiettoria dentro il nostro volume.
+  static _insideCount(track) {
+    let n = 0;
+    for (let i = 0; i < track.length / 3; i++) {
+      const alt = track[i * 3 + 2];
+      if (alt >= airspace.floorFt && alt < airspace.ceilingFt && insideLateral({ x: track[i * 3], y: track[i * 3 + 1] })) n++;
+    }
+    return n;
+  }
+
   // Primo conflitto di una traiettoria con tutte le altre entro maxI: indice del campione, -1 se libera.
   _firstConflict(ac, track, tracks, maxI, hNm) {
     let first = -1;
@@ -3003,19 +3120,29 @@ export class Simulation {
     const above = Math.ceil((pMax + SEP_VERTICAL_FT) / 1000) * 1000;
     const top = m.type.maxFL * 100;
     const end = tm[tm.length - 1];
-    const goingDown = end < m.altitude - 500;
-    const goingUp = end > m.altitude + 500;
+    // in salita o in discesa: verso la fine della traiettoria prevista oppure già adesso
+    const goingDown = end < m.altitude - 500 || m.verticalFpm < -300;
+    const goingUp = !goingDown && (end > m.altitude + 500 || m.verticalFpm > 300);
+    // un arrivo vicino all'aeroporto (vettori dell'avvicinamento) non si fa mai risalire, nemmeno se è livellato
+    const noClimb = goingDown || m.appMinFt != null;
     const add = (o, delta, inTrend) => options.push({ ...o, cost: Math.abs(delta) - (inTrend ? 3000 : 0) });
+    // nessun controllore fa ridiscendere un volo che sale né risalire uno che scende: lo si ferma al più al
+    // livello che sta attraversando
     for (const ft of [below, below - 1000]) {
-      if (ft >= RESOLVE_MIN_FT) add({ capFt: ft }, m.altitude - ft, goingDown || ft >= m.altitude);
+      if (ft >= RESOLVE_MIN_FT && !(goingUp && ft < m.altitude)) add({ capFt: ft }, m.altitude - ft, goingDown || ft >= m.altitude);
     }
     for (const ft of [above, above + 1000]) {
-      if (ft <= top) add({ floorFt: ft }, ft - m.altitude, goingUp || ft <= m.altitude);
+      if (ft <= top && !(noClimb && ft > m.altitude)) add({ floorFt: ft }, ft - m.altitude, goingUp || ft <= m.altitude);
     }
-    // fermare la salita o la discesa al livello che sta attraversando
-    const here = Math.round(m.altitude / 1000) * 1000;
-    if (goingUp && here >= RESOLVE_MIN_FT) add({ capFt: here }, 1500, true);
-    if (goingDown && here <= top) add({ floorFt: here }, 1500, true);
+    // fermare la salita o la discesa al primo livello intero davanti (mai uno già passato)
+    if (goingUp) {
+      const next = Math.ceil((m.altitude + 100) / 1000) * 1000;
+      if (next >= RESOLVE_MIN_FT && next <= top) add({ capFt: next }, 1500, true);
+    }
+    if (goingDown) {
+      const next = Math.floor((m.altitude - 100) / 1000) * 1000;
+      if (next >= RESOLVE_MIN_FT) add({ floorFt: next }, 1500, true);
+    }
     // velocità: più lento (per passare dietro o restare in scia) o più veloce (per passare davanti)
     const { min, max } = speedEnvelope(m.type, m.altitude);
     const slow = Math.max(min, m.speed - 40);
@@ -3039,8 +3166,10 @@ export class Simulation {
     for (const { m, p, o } of candidates) {
       const resolution = { capFt: o.capFt ?? null, floorFt: o.floorFt ?? null, speedKt: o.speedKt ?? null, partner: p.id };
       const track = this._resolveTrack(m, resolution);
-      // il traffico degli altri non viene mandato dentro il nostro settore
+      // il traffico degli altri non viene mandato dentro il nostro settore, né tenuto lì più a lungo (un volo
+      // appena passato che sta uscendo dal basso non viene fermato al livello che ha ancora dentro il settore)
       if (Simulation._firstInside(tracks.get(m)) < 0 && Simulation._firstInside(track) >= 0) continue;
+      if (m.control !== 'inbound' && Simulation._insideCount(track) > Simulation._insideCount(tracks.get(m))) continue;
       if (firstLoss(track, tracks.get(p), checkI, hNm) >= 0) continue;
       const first = this._firstConflict(m, track, tracks, checkI, hNm);
       // libera, o con un conflitto tanto lontano da poterlo risolvere più avanti
@@ -3102,6 +3231,7 @@ export class Simulation {
       ac.update(dt);
       this._updateControl(ac);
       this._updateEmergency(ac, dt);
+      this._updateShownLevel(ac);
     }
     this._emergencyTick();
     if (!this.scripted) this._vfr.tick(dt, this.clockS);
@@ -3114,7 +3244,7 @@ export class Simulation {
       for (let j = i + 1; j < this.aircraft.length; j++) {
         const a = this.aircraft[i];
         const b = this.aircraft[j];
-        if (Math.abs(a.altitude - b.altitude) >= SEP_VERTICAL_FT) continue;
+        if (verticalGapFt(a.altitude, b.altitude) >= SEP_VERTICAL_FT) continue;
         const d = distance(a, b);
         if (d >= SEP_HORIZONTAL_NM) continue;
         const ours = isResponsible(a, this.simTime) || isResponsible(b, this.simTime);

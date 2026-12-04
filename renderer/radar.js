@@ -1353,9 +1353,7 @@ function labelRows(ctx, ac, color, hovered) {
   // coordinato dall'ente precedente, per il traffico non nostro quello verso cui sta andando), arancione se a
   // bordo è selezionato un livello diverso
   const assumed = ac.control === 'assumed';
-  const alv = assumed ? ac.clearedFL
-    : ac.control === 'offered' && ac.entryFt ? Math.round(ac.entryFt / 1000) * 10
-      : Math.round(ac.assignedAltitude / 1000) * 10;
+  const alv = ac.displayFL ?? ac.clearedFL;
   const slb = ac.slbFL ?? alv;
   const mismatch = assumed && slb !== alv;
   // livello autorizzato diverso da quello d'uscita dal settore (o da quello rivisto dopo una richiesta)
