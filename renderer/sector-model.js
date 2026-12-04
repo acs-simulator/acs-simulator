@@ -76,6 +76,20 @@ export function sectorDemand(sector, difficulty = sector.difficulty) {
   return Math.min(d.maxDemand, Math.round((d.load * 60) / sector.transitMin));
 }
 
+// Tempo per reagire ai conflitti programmati (secondi dall'ultima delle due offerte alla perdita di separazione):
+// quello della difficoltà, ridotto nei settori che i voli attraversano in pochi minuti. Con 4,5-8 minuti (facile)
+// in un settore medio da 5 minuti il conflitto cadeva sempre dopo l'hand-off e quasi nessuno veniva programmato
+// (EEM, SUM, EWM: 0,5 all'ora invece di 4). Mai meno di 2 minuti; il limite superiore resta entro l'80% del
+// passaggio medio, quello inferiore entro il 45%.
+const REACTION_FLOOR_S = [120, 180];
+export function sectorReaction(sector, difficulty = sector.difficulty) {
+  const [lo, hi] = DIFFICULTY[difficulty].reactionS;
+  const transitS = (sector.transitMin ?? 99) * 60;
+  const h = Math.max(REACTION_FLOOR_S[1], Math.min(hi, 0.8 * transitS));
+  const l = Math.max(REACTION_FLOOR_S[0], Math.min(lo, 0.45 * transitS, h - 60));
+  return [Math.round(l / 10) * 10, Math.round(h / 10) * 10];
+}
+
 // transitMin: minuti in cui un volo resta in media di nostra competenza (dall'offerta all'hand-off), misurati
 // con la simulazione. Nei settori bassi e medi sono pochi minuti: quasi tutti i voli salgono o scendono e passano
 // al settore superiore o inferiore appena si avvicinano al limite verticale, quindi servono molte più offerte.

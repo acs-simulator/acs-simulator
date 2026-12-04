@@ -415,6 +415,12 @@ export function profileAltitude(profile, s) {
   return Math.min(alt, s < star.s ? perf.descentAltitude(star.d0 + star.s - s) : star.ft);
 }
 
+// Quota della discesa continua verso l'aeroporto, senza il tratto livellato al livello della STAR: è quella che
+// segue l'avvicinamento dopo aver ricevuto il volo (più in basso del livello pubblicato della STAR).
+export function approachAltitude(profile, s) {
+  return Math.min(profile.cruiseFt, profile.perf.descentAltitude(profile.total - s));
+}
+
 export function profilePhase(profile, s) {
   const now = profileAltitude(profile, s);
   const next = profileAltitude(profile, s + 1);
