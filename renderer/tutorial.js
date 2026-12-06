@@ -359,7 +359,8 @@ export const LESSONS = [
         title: 'Vettoramento',
         text: `Per separare due voli spesso basta una <b>prua</b>. Clicca <b>HDG</b> nella label (compare passandoci
           sopra) e scegli una prua: il volo lascia la rotta e la mantiene finché non gli dici altro. La prua
-          assegnata resta sempre scritta nella label.`,
+          assegnata resta sempre scritta nella label. <b>PRESENT HEADING</b>, in cima all'elenco, gli fa tenere la
+          prua che ha in quel momento.`,
         goal: 'Assegna una prua con HDG',
         hint: 'Passa il mouse sulla label: HDG compare a destra, sulla riga del livello. L\'elenco va di 5 in 5.',
         focus: (c) => (alive(c.sim, c.mem.ac) ? { tag: c.mem.ac } : null),
@@ -614,7 +615,7 @@ export const LESSONS = [
         freeze: true,
         title: 'Quando è tardi: STCA',
         text: `Se la separazione sta per perdersi <b>entro un minuto</b> scatta l'<b>STCA</b>: una linea rossa
-          lampeggiante fra le due tracce, con i secondi che mancano. A quel punto si interviene subito, con la
+          lampeggiante fra le due tracce, con i secondi che mancano, e il bordo rosso delle due label. A quel punto si interviene subito, con la
           manovra più rapida.<br><br>
           Meglio non arrivarci: l'STCA è una rete di sicurezza, non uno strumento di lavoro.`,
       },

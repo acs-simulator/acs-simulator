@@ -1195,8 +1195,27 @@ function fixItems(ac) {
   return ac.route.filter((id) => isFraPoint(id));
 }
 
+// Pulsanti fissi sopra l'elenco (non scorrono): testo, istruzione (LabelPanel.commandFromTag), quando si possono
+// premere e descrizione nei due casi.
+// FREE SPEED toglie la velocità assegnata e il pilota torna alla sua.
+const FREE_SPEED = {
+  text: 'FREE SPEED',
+  command: 'free',
+  enabled: (ac) => ac.speedMode === 'assigned',
+  on: 'Riprendi velocità propria',
+  off: 'Il pilota sceglie già la velocità',
+};
+// PRESENT HEADING: il volo lascia la rotta e mantiene la prua che ha in quel momento.
+const PRESENT_HEADING = {
+  text: 'PRESENT HEADING',
+  command: 'present',
+  enabled: (ac) => ac.mode !== 'heading',
+  on: 'Mantieni la prua attuale',
+  off: 'Il volo è già su una prua assegnata',
+};
+
 // Campi della label che si cliccano: titolo, valori (numeri, oppure {group} per un'intestazione), valore
-// attuale e come scriverlo.
+// attuale e come scriverlo, ed eventuale pulsante fisso.
 const TAG_MENUS = {
   fl: { title: 'ALV', items: () => range(450, 50, -10), current: (ac) => ac.clearedFL, format: pad3 },
   speed: {
@@ -1205,12 +1224,14 @@ const TAG_MENUS = {
     items: () => range(360, 160, -10),
     current: (ac) => Math.round(ac.speedMode === 'assigned' ? ac.assignedIas : ac.ias),
     format: String,
+    fixed: FREE_SPEED,
   },
   heading: {
     title: 'HDG',
     items: () => range(5, 360, 5),
     current: (ac) => Math.round(ac.mode === 'heading' ? ac.assignedHeading : ac.heading) % 360 || 360,
     format: pad3,
+    fixed: PRESENT_HEADING,
   },
   // da FL250 in su la velocità si assegna in Mach, come si legge nella label (78 = Mach .78)
   mach: {
@@ -1219,6 +1240,7 @@ const TAG_MENUS = {
     current: (ac) => Math.round((ac.speedMode === 'assigned' && ac.assignedMach
       ? ac.assignedMach : (ac.speedMode === 'assigned' ? ac.assignedSpeed : ac.speed) / soundSpeedKt(ac.altitude)) * 100),
     format: (v) => (v >= 100 ? (v / 100).toFixed(2) : `.${String(v).padStart(2, '0')}`),
+    fixed: FREE_SPEED,
   },
   rate: {
     title: 'VR',
@@ -1306,18 +1328,18 @@ function openTagMenu(field, x, y) {
     el.append(list);
   } else {
     el.append(head, title, now);
-    // velocità: FREE SPEED fisso sopra l'elenco, toglie la velocità assegnata e il pilota torna alla sua
-    if (kind === 'speed' || kind === 'mach') {
-      const free = document.createElement('button');
-      free.className = 'tag-menu-free';
-      free.textContent = 'FREE SPEED';
-      free.disabled = ac.speedMode !== 'assigned';
-      free.title = free.disabled ? 'Il pilota sceglie già la velocità' : 'Riprendi velocità propria';
-      free.addEventListener('click', () => {
-        labelPanel.commandFromTag(ac, 'free');
+    if (spec.fixed) {
+      const { text, command, enabled, on, off } = spec.fixed;
+      const btn = document.createElement('button');
+      btn.className = 'tag-menu-fixed';
+      btn.textContent = text;
+      btn.disabled = !enabled(ac);
+      btn.title = btn.disabled ? off : on;
+      btn.addEventListener('click', () => {
+        labelPanel.commandFromTag(ac, command);
         closeTagMenu();
       });
-      el.append(free);
+      el.append(btn);
     }
     el.append(list);
   }
@@ -1329,7 +1351,8 @@ function openTagMenu(field, x, y) {
   const left = box.x0 - w - 8 >= 4 ? box.x0 - w - 8 : box.x1 + 8;
   el.style.left = `${Math.max(4, Math.min(pane.clientWidth - w - 4, left))}px`;
   el.style.top = `${Math.max(4, Math.min(pane.clientHeight - el.offsetHeight - 4, box.y0 - 30))}px`;
-  if (currentBtn) list.scrollTop = currentBtn.offsetTop - list.clientHeight / 2 + currentBtn.offsetHeight / 2;
+  // valore attuale al centro dell'elenco (offsetTop conta dalla cima del menu, testata e pulsante fisso compresi)
+  if (currentBtn) list.scrollTop = currentBtn.offsetTop - list.offsetTop - list.clientHeight / 2 + currentBtn.offsetHeight / 2;
   tagMenu = { el, ac, kind };
 }
 
