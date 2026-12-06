@@ -1275,7 +1275,7 @@ button:hover:not(:disabled) { filter: brightness(1.25); }
   background: #4b545e;
 }
 
-.tag-menu-free {
+.tag-menu-fixed {
   display: block;
   width: 100%;
   padding: 4px 2px;
@@ -1289,11 +1289,11 @@ button:hover:not(:disabled) { filter: brightness(1.25); }
   cursor: pointer;
 }
 
-.tag-menu-free:hover:not(:disabled) {
+.tag-menu-fixed:hover:not(:disabled) {
   background: #2f6fe0;
 }
 
-.tag-menu-free:disabled {
+.tag-menu-fixed:disabled {
   color: #9aa4ad;
   cursor: default;
 }

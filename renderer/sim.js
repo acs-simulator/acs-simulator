@@ -426,6 +426,7 @@ export class Aircraft {
     this._trailTimer = 0;
     this.conflict = false;
     this.stca = false;
+    this.sectorAlert = false; // in conflitto (STCA o separazione persa) nel nostro settore: cornice rossa della label
     this.selected = false;
     this.apw = null;          // zona attiva troppo vicina (allarme di prossimità): traccia e zona rosse
     this.areaConflict = null; // prima zona attiva prevista lungo rotta e livello: {area, t, x, y, altFt}
@@ -1144,6 +1145,12 @@ export function isResponsible(ac, now) {
   if (!insideVolume(ac)) return false;
   if (ac.control === 'offered') return true;
   return ac.control === 'transferred' && (now - ac.transferredAt <= takeoverS(ac) || !!ac.handedInStca);
+}
+
+// Conflitto del nostro settore: almeno uno dei due voli è in contatto o si trova nel nostro volume. Quelli fra
+// voli altrui negli altri settori (anche un volo offerto non ancora entrato) sono dell'ente che li ha.
+function isSectorConflict(a, b) {
+  return a.control === 'assumed' || b.control === 'assumed' || insideVolume(a) || insideVolume(b);
 }
 
 export class Simulation {
@@ -2780,6 +2787,7 @@ export class Simulation {
         if (t === null) continue;
         a.stca = true;
         b.stca = true;
+        if (isSectorConflict(a, b)) a.sectorAlert = b.sectorAlert = true;
         pairs.push({ a, b, timeToConflict: t });
       }
     }
@@ -3238,7 +3246,7 @@ export class Simulation {
 
     this._resolveOthersTick(dt);
 
-    for (const ac of this.aircraft) ac.conflict = false;
+    for (const ac of this.aircraft) ac.conflict = ac.sectorAlert = false;
     const losses = new Set();
     for (let i = 0; i < this.aircraft.length; i++) {
       for (let j = i + 1; j < this.aircraft.length; j++) {
@@ -3256,6 +3264,7 @@ export class Simulation {
         // frattempo uno dei due ci viene offerto o entra nel settore: ce l'hanno consegnato così
         a.conflict = true;
         b.conflict = true;
+        if (isSectorConflict(a, b)) a.sectorAlert = b.sectorAlert = true;
         const key = `${Math.min(a.id, b.id)}-${Math.max(a.id, b.id)}`;
         const inherited = this._lossKeys.has(key);
         if (!inherited && ours) {

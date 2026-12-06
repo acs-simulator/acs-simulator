@@ -1064,7 +1064,7 @@ function drawAircraft(ctx, t, ac, now) {
   //   LEV       ↑↓    EFX         VR
   //   SPD       w/t   ALV       COO
   //   SLB             XFL       NXS
-  // Sopra, gli allarmi in rosso (e la cornice rossa). In ciano i dati letti da bordo (HDG, VR, SPD, SLB); ALV e SLB
+  // In ciano i dati letti da bordo (HDG, VR, SPD, SLB); ALV e SLB
   // diventano arancioni se il livello selezionato a bordo non è quello autorizzato. Senza il mouse si vedono solo i
   // campi con un valore; col mouse sopra la label è grigia e mostra anche i campi vuoti in minuscolo (efx, coo,
   // xfl, nxs). Sui voli in contatto ALV e SPD si cliccano per autorizzare un altro valore.
@@ -1126,14 +1126,17 @@ function drawAircraft(ctx, t, ac, now) {
     ctx.stroke();
   }
 
-  // riquadro grigio col mouse sopra
-  if (hovered) {
+  // riquadro grigio col mouse sopra; cornice rossa, anche senza mouse, se il volo è in conflitto nel nostro settore
+  // (per i conflitti degli altri settori restano rosse solo le scritte)
+  if (hovered || ac.sectorAlert) {
     const r = [block.x0 - 1.5, block.y0 - 1.5, block.x1 - block.x0 + 3, block.y1 - block.y0 + 3];
     ctx.globalAlpha = 1;
-    ctx.fillStyle = HOVER_BG;
-    ctx.fillRect(...r);
-    ctx.strokeStyle = HOVER_BORDER;
-    ctx.lineWidth = 1;
+    if (hovered) {
+      ctx.fillStyle = HOVER_BG;
+      ctx.fillRect(...r);
+    }
+    ctx.strokeStyle = ac.sectorAlert ? COLORS.conflict : HOVER_BORDER;
+    ctx.lineWidth = ac.sectorAlert ? 2 : 1;
     ctx.strokeRect(...r);
   }
 

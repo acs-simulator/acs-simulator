@@ -805,6 +805,13 @@ export class LabelPanel {
       ac.setHeading(value, side);
       ac.lastInstruction = `Vira a ${side === 'right' ? 'destra' : 'sinistra'} prua ${fmtHeading(value)}`;
       field = 'heading';
+    } else if (kind === 'present') {
+      // present heading: il volo lascia la rotta e tiene la prua che ha adesso, al grado, senza virare
+      if (ac.mode === 'heading') return null;
+      applied = Math.round(ac.heading) % 360 || 360;
+      ac.setHeading(applied);
+      ac.lastInstruction = `Mantieni prua attuale ${fmtHeading(applied)}`;
+      field = 'heading';
     } else if (kind === 'fix') {
       if (!ac.directTo(value, { beyondExit: true })) return null;
       ac.lastInstruction = `Diretto a ${value}`;
