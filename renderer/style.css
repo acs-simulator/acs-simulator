@@ -1275,6 +1275,25 @@ button:hover:not(:disabled) { filter: brightness(1.25); }
   background: #4b545e;
 }
 
+/* prua attuale: si clicca per farla mantenere; accesa nel blu del menu quando il volo è su prua assegnata */
+button.tag-menu-value {
+  display: block;
+  width: 100%;
+  border: none;
+  border-bottom: 1px solid #47505a;
+  color: #f2f5f7;
+  font-family: var(--mono);
+  cursor: pointer;
+}
+
+button.tag-menu-value.held {
+  background: #2f6fe0;
+  color: #fff;
+  font-weight: bold;
+  opacity: 1;
+  cursor: default;
+}
+
 .tag-menu-fixed {
   display: block;
   width: 100%;
