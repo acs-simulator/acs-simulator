@@ -1205,17 +1205,18 @@ const FREE_SPEED = {
   on: 'Riprendi velocità propria',
   off: 'Il pilota sceglie già la velocità',
 };
-// PRESENT HEADING: il volo lascia la rotta e mantiene la prua che ha in quel momento.
-const PRESENT_HEADING = {
-  text: 'PRESENT HEADING',
+// Valore attuale che si può cliccare. Prua (present heading): il volo lascia la rotta e mantiene la prua che ha in
+// quel momento. Acceso, e non più cliccabile, quando il volo è su una prua assegnata.
+const HOLD_HEADING = {
   command: 'present',
-  enabled: (ac) => ac.mode !== 'heading',
+  held: (ac) => ac.mode === 'heading',
   on: 'Mantieni la prua attuale',
   off: 'Il volo è già su una prua assegnata',
 };
+const HELD_SHOWN_MS = 350; // dopo il clic il valore acceso resta visibile un attimo, poi il menu si chiude
 
 // Campi della label che si cliccano: titolo, valori (numeri, oppure {group} per un'intestazione), valore
-// attuale e come scriverlo, ed eventuale pulsante fisso.
+// attuale e come scriverlo, eventuale pulsante fisso (fixed) e istruzione del clic sul valore attuale (hold).
 const TAG_MENUS = {
   fl: { title: 'ALV', items: () => range(450, 50, -10), current: (ac) => ac.clearedFL, format: pad3 },
   speed: {
@@ -1231,7 +1232,7 @@ const TAG_MENUS = {
     items: () => range(5, 360, 5),
     current: (ac) => Math.round(ac.mode === 'heading' ? ac.assignedHeading : ac.heading) % 360 || 360,
     format: pad3,
-    fixed: PRESENT_HEADING,
+    hold: HOLD_HEADING,
   },
   // da FL250 in su la velocità si assegna in Mach, come si legge nella label (78 = Mach .78)
   mach: {
@@ -1288,9 +1289,30 @@ function openTagMenu(field, x, y) {
   const title = document.createElement('div');
   title.className = 'tag-menu-field';
   title.textContent = spec.title;
-  const now = document.createElement('div');
+  const now = document.createElement(spec.hold ? 'button' : 'div');
   now.className = 'tag-menu-value';
   now.textContent = spec.format(current);
+  // valore cliccabile: segue l'aereo finché il menu è aperto, così si dà sempre la prua che si legge
+  const refresh = spec.hold && (() => {
+    const held = spec.hold.held(ac);
+    const text = spec.format(spec.current(ac));
+    if (now.textContent !== text) now.textContent = text;
+    if (now.disabled === held && now.title) return;
+    now.disabled = held;
+    now.classList.toggle('held', held);
+    now.title = held ? spec.hold.off : spec.hold.on;
+  });
+  if (refresh) {
+    refresh();
+    now.addEventListener('click', () => {
+      if (labelPanel.commandFromTag(ac, spec.hold.command) === null) {
+        closeTagMenu();
+        return;
+      }
+      refresh();
+      setTimeout(() => { if (tagMenu?.el === el) closeTagMenu(); }, HELD_SHOWN_MS);
+    });
+  }
   const list = document.createElement('div');
   list.className = 'tag-menu-list';
   let currentBtn = null;
@@ -1353,7 +1375,7 @@ function openTagMenu(field, x, y) {
   el.style.top = `${Math.max(4, Math.min(pane.clientHeight - el.offsetHeight - 4, box.y0 - 30))}px`;
   // valore attuale al centro dell'elenco (offsetTop conta dalla cima del menu, testata e pulsante fisso compresi)
   if (currentBtn) list.scrollTop = currentBtn.offsetTop - list.offsetTop - list.clientHeight / 2 + currentBtn.offsetHeight / 2;
-  tagMenu = { el, ac, kind };
+  tagMenu = { el, ac, kind, refresh };
 }
 
 // Il cursore cambia sopra i valori cliccabili della label; l'aereo sotto il mouse (traccia o label) ha la
@@ -1754,6 +1776,7 @@ function loop(now) {
     labelPanel.notifyIfRemoved(sim.aircraft);
     // il menu del tag si chiude se il volo non è più di nostra competenza o è uscito dal radar
     if (tagMenu && (!sim.aircraft.includes(tagMenu.ac) || tagMenu.ac.control !== 'assumed')) closeTagMenu();
+    tagMenu?.refresh?.();
     // le misure e le linee di prua di aerei usciti dal radar spariscono
     const present = (o) => !isAircraft(o) || sim.aircraft.includes(o);
     if (measures.length) measures = measures.filter((m) => present(m.a) && present(m.b));

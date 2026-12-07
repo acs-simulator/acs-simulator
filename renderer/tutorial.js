@@ -359,8 +359,8 @@ export const LESSONS = [
         title: 'Vettoramento',
         text: `Per separare due voli spesso basta una <b>prua</b>. Clicca <b>HDG</b> nella label (compare passandoci
           sopra) e scegli una prua: il volo lascia la rotta e la mantiene finché non gli dici altro. La prua
-          assegnata resta sempre scritta nella label. <b>PRESENT HEADING</b>, in cima all'elenco, gli fa tenere la
-          prua che ha in quel momento.`,
+          assegnata resta sempre scritta nella label. Per fargli tenere quella che ha già, clicca la
+          <b>prua attuale</b> in cima alla tendina.`,
         goal: 'Assegna una prua con HDG',
         hint: 'Passa il mouse sulla label: HDG compare a destra, sulla riga del livello. L\'elenco va di 5 in 5.',
         focus: (c) => (alive(c.sim, c.mem.ac) ? { tag: c.mem.ac } : null),
